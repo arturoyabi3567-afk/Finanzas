@@ -5,25 +5,31 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const sum = (a, f) => a.reduce((t, x) => t + (+f(x) || 0), 0);
 const mxn = n => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(n || 0);
 const usd = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n || 0);
-const today = () => new Date().toISOString().slice(0, 10);
-const ago = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const today = () => iso(new Date());
+const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TRUST = /^(<span class="(chip|pos|neg|mu)">[^<>]*<\/span>|<button class="ghost sm"( data-[a-z]+="[\w ]*")*>[^<>]*<\/button>( <button class="ghost sm"( data-[a-z]+="[\w ]*")*>[^<>]*<\/button>)?)$/;
+const cell_ = v => typeof v === 'string' ? (TRUST.test(v) ? v : esc(v)) : (v ?? '');
+const vivo = x => !['Devuelta', 'Cancelada'].includes(x.estado);
 const mk = d => String(d).slice(0, 7);
 const cls = n => (n < 0 ? 'neg' : 'pos');
 const groupSum = (rows, key, val) => rows.reduce((o, r) => ((o[key(r)] = (o[key(r)] || 0) + (+val(r) || 0)), o), {});
 function months(n = 6) {
   const out = [], d = new Date();
-  for (let i = n - 1; i >= 0; i--) out.push(new Date(d.getFullYear(), d.getMonth() - i, 1).toISOString().slice(0, 7).replace(/^(\d{4})-(\d{2}).*/, '$1-$2'));
+  for (let i = n - 1; i >= 0; i--) out.push(iso(new Date(d.getFullYear(), d.getMonth() - i, 1)).slice(0, 7));
   return out;
 }
 
 // URL de tu Web App de Apps Script. Para cambiarla, edita esta línea. Si la dejas vacía, la app abre con datos de prueba.
-const API_URL = 'https://script.google.com/macros/s/AKfycbxjz-xQl42SZCTgpODZwhy8ZqaEJ61QfQ9RBqt7n6rogLBsBDKW7ggm3XcSAKy9F-gj/exec';
-let TOKEN = '', URL_ = API_URL, D = null, tab = 'resumen', charts = {};
+const API_URL = 'https://script.google.com/macros/s/AKfycbw-XaEti2gRvUg6f8Dd5iIA_AdOs3qM7Ks3oONGXdn31kJ3V-wGpEh89-Tr9u8KdEX9/exec';
+let TOKEN = '', URL_ = API_URL, DEMO = false, D = null, tab = 'resumen', charts = {};
 const E = { plat: 'Global', from: '', to: '' };
 
 /* ============ Colores de gráficas ============ */
 const C = { sand: '#c9b28a', pos: '#7fb8a6', neg: '#d98b8b', slate: '#6b7a9a', lilac: '#a99cc7', moss: '#8fa98a', mu: '#8b8f98', ln: '#262a31' };
 const PAL = [C.sand, C.pos, C.slate, C.neg, C.lilac, C.moss];
+if (document.documentElement.dataset.theme === 'light') { C.mu = '#6b6860'; C.ln = '#ddd8cc'; }
 Chart.defaults.color = C.mu;
 Chart.defaults.font.family = "'Hanken Grotesk', system-ui, sans-serif";
 function ch(id, type, data, o = {}) {
@@ -86,16 +92,17 @@ function mock() {
 
 /* ============ Conexión ============ */
 async function load() {
-  if (URL_) {
-    const res = await (await fetch(URL_ + '?action=all&token=' + encodeURIComponent(TOKEN))).json();
+  if (URL_ && !DEMO) {
+    const res = await (await fetch(URL_, { method: 'POST', body: JSON.stringify({ action: 'all', token: TOKEN }) })).json();
     if (!res.ok) throw new Error(res.error);
     D = res.data;
   } else D = mock();
   D.Trading_Cuentas ||= []; D.Compras_Inventario ||= [];
-  $('#banner').hidden = !!URL_;
+  D.Ventas_Ecommerce.forEach(x => { x.estado ||= x.estado_cobro === 'Cobrado' ? 'Completada' : 'En tránsito'; ['descuento', 'ads', 'empaque'].forEach(k => x[k] = +x[k] || 0); });
+  $('#banner').hidden = !!URL_ && !DEMO;
 }
 async function sync(body) {
-  if (!URL_) return;
+  if (!URL_ || DEMO) return;
   const res = await (await fetch(URL_, { method: 'POST', body: JSON.stringify({ ...body, token: TOKEN }) })).json();
   if (!res.ok) { alert('No se pudo guardar en la hoja: ' + res.error); return; }
   await load(); render();
@@ -103,6 +110,7 @@ async function sync(body) {
 const post = (sheet, row) => sync({ action: 'add', sheet, row });
 function stockFx(sheet, row, dir) {
   const i = D.Inventario.find(x => x.sku === row.sku), u = +row.unidades || 0; if (!i) return;
+  if (sheet === 'Ventas_Ecommerce' && !vivo(row)) return;
   if (sheet === 'Ventas_Ecommerce') i.stock_actual -= dir * u;
   if (sheet === 'Compras_Inventario') i.stock_actual += dir * u;
 }
@@ -124,18 +132,18 @@ const cfg = t => D.Configuracion.filter(x => x.tipo === t).map(x => x.valor);
 const cfgNum = (t, d = 0) => +(D.Configuracion.find(x => x.tipo === t)?.extra ?? d);
 
 /* ============ Cálculos ============ */
-const netoVenta = x => x.precio_bruto - x.comision - x.envio - x.impuestos;
+const netoVenta = x => x.precio_bruto - (+x.descuento || 0) - x.comision - x.envio - x.impuestos - (+x.ads || 0) - (+x.empaque || 0);
 function calc() {
   const V = D.Ventas_Ecommerce, T = D.Trading_Retiros, O = D.Otros_Ingresos, F = D.Finanzas_Personales, cur = mk(today());
-  const liquido = cfgNum('saldo_inicial') + sum(V.filter(x => x.estado_cobro === 'Cobrado'), netoVenta) + sum(T.filter(x => x.estado === 'Recibido'), x => x.neto_mxn) + sum(O, x => x.monto_neto) - sum(F, x => x.monto_mxn) - sum(D.Trading_Cuentas, x => x.costo_mxn) - sum(D.Compras_Inventario, x => x.costo_mxn);
-  const transito = sum(V.filter(x => x.estado_cobro !== 'Cobrado'), netoVenta) + sum(T.filter(x => x.estado !== 'Recibido'), x => x.neto_mxn);
+  const liquido = cfgNum('saldo_inicial') + sum(V.filter(x => vivo(x) && x.estado_cobro === 'Cobrado'), netoVenta) + sum(T.filter(x => x.estado === 'Recibido'), x => x.neto_mxn) + sum(O, x => x.monto_neto) - sum(F, x => x.monto_mxn) - sum(D.Trading_Cuentas, x => x.costo_mxn) - sum(D.Compras_Inventario, x => x.costo_mxn);
+  const transito = sum(V.filter(x => vivo(x) && x.estado_cobro !== 'Cobrado'), netoVenta) + sum(T.filter(x => x.estado !== 'Recibido'), x => x.neto_mxn);
   const muerto = sum(D.Inventario, i => i.stock_actual * (+i.costo_unitario + +i.costo_envio_prorrateado));
   const ing = sum(V.filter(x => mk(x.fecha) === cur), x => x.utilidad_neta) + sum(T.filter(x => mk(x.fecha) === cur), x => x.neto_mxn) + sum(O.filter(x => mk(x.fecha) === cur), x => x.monto_neto);
-  const egr = sum(F.filter(x => mk(x.fecha) === cur), x => x.monto_mxn) + sum(D.Trading_Cuentas.filter(x => mk(x.fecha) === cur), x => x.costo_mxn) + sum(D.Compras_Inventario.filter(x => mk(x.fecha) === cur), x => x.costo_mxn);
+  const egr = sum(F.filter(x => mk(x.fecha) === cur), x => x.monto_mxn) + sum(D.Trading_Cuentas.filter(x => mk(x.fecha) === cur), x => x.costo_mxn);
   return { liquido, transito, muerto, ing, egr, balance: ing - egr, sat: Math.max(0, ing) * cfgNum('retencion', 10) / 100 };
 }
 const kpi = (l, v, sub = '', c = '', hero = '') => `<div class="card kpi ${hero}"><span class="mu">${l}</span><b class="${c}">${v}</b><small>${sub}</small></div>`;
-const tbl = (cols, rows) => `<div class="scroll"><table><tr>${cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${c[1](r)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+const tbl = (cols, rows) => `<div class="scroll"><table><tr>${cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${cell_(c[1](r))}</td>`).join('')}</tr>`).join('')}</table></div>`;
 const chartCard = (id, t, span = '') => `<div class="card ${span}"><h4>${t}</h4><div class="chart"><canvas id="${id}"></canvas></div></div>`;
 
 /* ============ Vistas ============ */
@@ -155,28 +163,8 @@ function viewResumen() {
       { label: 'E-commerce', data: by(D.Ventas_Ecommerce, x => x.utilidad_neta), backgroundColor: C.sand, stack: 'i' },
       { label: 'Trading', data: by(D.Trading_Retiros, x => x.neto_mxn), backgroundColor: C.pos, stack: 'i' },
       { label: 'Otros', data: by(D.Otros_Ingresos, x => x.monto_neto), backgroundColor: C.slate, stack: 'i' },
-      { label: 'Egresos', type: 'line', data: by(D.Finanzas_Personales, x => x.monto_mxn).map((v, i) => v + sum(D.Trading_Cuentas.filter(x => mk(x.fecha) === M[i]), x => x.costo_mxn) + sum(D.Compras_Inventario.filter(x => mk(x.fecha) === M[i]), x => x.costo_mxn)), borderColor: C.neg, backgroundColor: C.neg, tension: .3 }]
+      { label: 'Egresos', type: 'line', data: by(D.Finanzas_Personales, x => x.monto_mxn).map((v, i) => v + sum(D.Trading_Cuentas.filter(x => mk(x.fecha) === M[i]), x => x.costo_mxn)), borderColor: C.neg, backgroundColor: C.neg, tension: .3 }]
   }, { stack: true });
-}
-
-function viewEcom() {
-  const V = D.Ventas_Ecommerce.filter(x => (E.plat === 'Global' || x.plataforma === E.plat) && (!E.from || x.fecha >= E.from) && (!E.to || x.fecha <= E.to));
-  const plats = ['Global', ...cfg('plataforma')];
-  $('#t-ecommerce').innerHTML = `<div class="bar" style="margin-top:6px">
-    <select id="f-plat">${plats.map(p => `<option ${p === E.plat ? 'selected' : ''}>${p}</option>`).join('')}</select>
-    <input type="date" id="f-from" value="${E.from}" aria-label="Desde"><input type="date" id="f-to" value="${E.to}" aria-label="Hasta"></div>
-  <div class="grid g3">${kpi('Ventas brutas', mxn(sum(V, x => x.precio_bruto)), `${sum(V, x => x.unidades)} unidades`)}${kpi('Utilidad neta', mxn(sum(V, x => x.utilidad_neta)), 'Después de comisión, envío, impuestos y costo', 'pos')}${kpi('Margen', (sum(V, x => x.precio_bruto) ? sum(V, x => x.utilidad_neta) / sum(V, x => x.precio_bruto) * 100 : 0).toFixed(1) + '%')}</div>
-  <div class="grid g2" style="margin-top:14px">${chartCard('c-pl', 'Ventas brutas vs. utilidad neta por plataforma')}${chartCard('c-share', 'Participación de ingresos por canal')}${chartCard('c-top', 'Productos más rentables', 'span2')}</div>
-  <h2>Inventario</h2><div class="card">${tbl([['SKU', i => i.sku], ['Producto', i => i.producto], ['Stock', i => i.stock_actual <= i.stock_minimo ? `<span class="chip">${i.stock_actual} · bajo</span>` : i.stock_actual, 'r'], ['Valor en bodega', i => mxn(i.stock_actual * (+i.costo_unitario + +i.costo_envio_prorrateado)), 'r'], ['', i => acts('Inventario', i), 'r']], D.Inventario)}</div>
-  <h2>Ventas recientes</h2><div class="card">${tbl([['Fecha', x => x.fecha], ['Plataforma', x => x.plataforma], ['SKU', x => x.sku], ['Unid.', x => x.unidades, 'r'], ['Bruto', x => mxn(x.precio_bruto), 'r'], ['Neta', x => mxn(x.utilidad_neta), 'r'], ['', x => acts('Ventas_Ecommerce', x), 'r']], [...V].reverse().slice(0, 15))}</div>`;
-  const P = cfg('plataforma'), g = (f) => P.map(p => sum(V.filter(x => x.plataforma === p), f));
-  ch('c-pl', 'bar', { labels: P, datasets: [{ label: 'Bruta', data: g(x => x.precio_bruto), backgroundColor: C.slate, borderRadius: 4 }, { label: 'Neta', data: g(x => x.utilidad_neta), backgroundColor: C.sand, borderRadius: 4 }] });
-  ch('c-share', 'doughnut', { labels: P, datasets: [{ data: g(x => x.precio_bruto), backgroundColor: PAL, borderWidth: 0 }] });
-  const top = Object.entries(groupSum(V, x => x.sku, x => x.utilidad_neta)).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  ch('c-top', 'bar', { labels: top.map(t => D.Inventario.find(i => i.sku === t[0])?.producto || t[0]), datasets: [{ data: top.map(t => t[1]), backgroundColor: C.pos, borderRadius: 4 }] }, { axis: 'y', leg: false });
-  $('#f-plat').onchange = e => { E.plat = e.target.value; viewEcom(); };
-  $('#f-from').onchange = e => { E.from = e.target.value; viewEcom(); };
-  $('#f-to').onchange = e => { E.to = e.target.value; viewEcom(); };
 }
 
 function journal(ac, all) {
@@ -196,7 +184,7 @@ function journal(ac, all) {
   const fijo = A.dd_tipo !== 'Desde el máximo', ddUsed = fijo ? Math.max(0, size - bal) : dd, floor = (fijo ? size : peak) - lim;
   const open = bal - hoy, dlim = open * (+A.dd_diario_pct || 0) / 100, used = Math.max(0, -hoy), rem = dlim - used;
   TR.A = A;
-  const sel = (id, list, v) => `<select id="${id}">${list.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+  const sel = (id, list, v) => `<select id="${id}">${list.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   return `<div class="bar" style="margin-top:6px">${sel('j-cuenta', names, TR.cuenta)}${fases.length ? sel('j-fase', fases, TR.fase) : ''}<button class="ghost sm" id="j-cfg">Configurar cuenta</button></div>
   <div class="grid g4">
     ${kpi('Saldo de la cuenta', usd2(bal), size ? 'Inicio ' + usd2(size) : 'Falta el tamaño: toca Configurar cuenta')}
@@ -208,7 +196,7 @@ function journal(ac, all) {
   ${goal || lim || dlim ? `<div class="card" style="margin-top:14px">${goal ? `<small>Meta: ${usd2(Math.max(total, 0))} de ${usd2(goal)}</small><div class="meter"><i style="width:${Math.min(100, Math.max(0, total / goal * 100))}%"></i></div>` : ''}${lim ? `<small>Drawdown: ${usd2(ddUsed)} de ${usd2(lim)}</small><div class="meter ${ddUsed / lim > .7 ? 'warn' : ''}"><i style="width:${Math.min(100, ddUsed / lim * 100)}%"></i></div>` : ''}${dlim ? `<small>Pérdida diaria: ${usd2(used)} de ${usd2(dlim)}</small><div class="meter ${used / dlim > .7 ? 'warn' : ''}"><i style="width:${Math.min(100, used / dlim * 100)}%"></i></div>` : ''}</div>` : ''}
   <h2>Diario</h2>
   <p class="mu" style="font-size:13px;margin-bottom:12px">${TR.fase === 'Fondeada' ? 'Cuenta fondeada: resultados reales.' : 'Evaluación: resultados simulados, no cuentan como ingreso.'}</p>
-  ${rows.length ? rows.slice().reverse().map((r, i) => `<details class="day" ${i === 0 ? 'open' : ''}><summary><b>${r.d}</b><span class="${cls(r.p)}">${r.p > 0 ? '+' : ''}${usd2(r.p)}</span><span class="mu">Saldo ${usd2(r.bal)}</span></summary>${tbl([['Instrumento', x => x.instrumento], ['Dir.', x => x.direccion], ['Resultado', x => `<span class="${cls(x.resultado_usd)}">${usd2(x.resultado_usd)}</span>`, 'r'], ['Pips', x => x.resultado_pips, 'r'], ['', x => acts('Trading_Bitacora', x), 'r']], r.ops)}</details>`).join('') : '<p class="mu">Sin operaciones en esta fase. Usa el botón + para registrar la primera.</p>'}`;
+  ${rows.length ? rows.slice().reverse().map((r, i) => `<details class="day" ${i === 0 ? 'open' : ''}><summary><b>${esc(r.d)}</b><span class="${cls(r.p)}">${r.p > 0 ? '+' : ''}${usd2(r.p)}</span><span class="mu">Saldo ${usd2(r.bal)}</span></summary>${tbl([['Instrumento', x => x.instrumento], ['Dir.', x => x.direccion], ['Resultado', x => `<span class="${cls(x.resultado_usd)}">${usd2(x.resultado_usd)}</span>`, 'r'], ['Pips', x => x.resultado_pips, 'r'], ['', x => acts('Trading_Bitacora', x), 'r']], r.ops)}</details>`).join('') : '<p class="mu">Sin operaciones en esta fase. Usa el botón + para registrar la primera.</p>'}`;
 }
 const TR = { modo: 'Todas', cuenta: '', fase: '', A: {} };
 function viewTrading() {
@@ -274,7 +262,7 @@ function budget() {
   if (!k.length) return '<h2>Presupuesto del mes</h2><p class="mu">Define un límite por categoría con el botón +.</p>';
   return `<h2>Presupuesto del mes</h2><div class="card">${k.map(c => {
     const s = sum(D.Finanzas_Personales.filter(x => x.categoria === c && mk(x.fecha) === cur), x => x.monto_mxn), p = bud[c] ? s / bud[c] * 100 : 0;
-    return `<div><div style="display:flex;justify-content:space-between"><span>${c}</span><span class="${p > 100 ? 'neg' : 'mu'}">${mxn(s)} de ${mxn(bud[c])}</span></div><div class="meter ${p > 85 ? 'warn' : ''}"><i style="width:${Math.min(100, p)}%"></i></div></div>`;
+    return `<div><div style="display:flex;justify-content:space-between"><span>${esc(c)}</span><span class="${p > 100 ? 'neg' : 'mu'}">${mxn(s)} de ${mxn(bud[c])}</span></div><div class="meter ${p > 85 ? 'warn' : ''}"><i style="width:${Math.min(100, p)}%"></i></div></div>`;
   }).join('')}</div>`;
 }
 const RG = { sheet: 'Ventas_Ecommerce' };
@@ -283,25 +271,26 @@ const SHEETNAME = { Configuracion: 'Catálogos y presupuestos', Ventas_Ecommerce
 function viewRegistros() {
   const list = D[RG.sheet], F = FORMS[SHEETFORM[RG.sheet]].f, rows = list.slice().reverse().slice(0, 60);
   const cell = v => typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(2) : (v ?? '');
-  $('#t-registros').innerHTML = `<div class="bar" style="margin-top:6px"><select id="f-sheet">${Object.keys(SHEETNAME).map(s => `<option value="${s}" ${s === RG.sheet ? 'selected' : ''}>${SHEETNAME[s]}</option>`).join('')}</select></div>
+  $('#t-registros').innerHTML = `<div class="bar" style="margin-top:6px"><select id="f-sheet">${Object.keys(SHEETNAME).map(s => `<option value="${s}" ${s === RG.sheet ? 'selected' : ''}>${SHEETNAME[s]}</option>`).join('')}</select><button class="ghost sm" id="b-tpl">Plantilla CSV</button><button class="ghost sm" id="b-imp">Importar CSV</button><button class="ghost sm" id="b-exp">Exportar CSV</button><button class="ghost sm" id="b-json">Respaldo JSON</button><button class="ghost sm" id="b-demo">Datos simulados</button><input type="file" id="b-file" accept=".csv,text/csv" hidden></div>
   <div class="card">${rows.length ? tbl([...F.map(f => [f[1], x => cell(x[f[0]])]), ['', x => `<button class="ghost sm" data-ed="${list.indexOf(x)}">Editar</button> <button class="ghost sm" data-del="${list.indexOf(x)}">Borrar</button>`, 'r']], rows) : '<p class="mu">Aún no hay registros.</p>'}</div>
   <p class="mu" style="margin-top:10px;font-size:13px">Se muestran los 60 más recientes.</p>`;
   $('#f-sheet').onchange = e => { RG.sheet = e.target.value; viewRegistros(); };
+  bindDatos();
   $$('[data-ed]').forEach(b => b.onclick = () => openForm(SHEETFORM[RG.sheet], list[+b.dataset.ed]));
   $$('[data-del]').forEach(b => b.onclick = () => removeRec(RG.sheet, list[+b.dataset.del]));
 }
-const VIEWS = { resumen: viewResumen, ecommerce: viewEcom, trading: viewTrading, finanzas: viewFin, registros: viewRegistros };
+const VIEWS = { resumen: viewResumen, ecommerce: () => viewEcom(), trading: viewTrading, finanzas: viewFin, registros: viewRegistros };
 function render() { VIEWS[tab](); }
 
 /* ============ Formularios ============ */
 const catKey = v => 'cat_' + ({ 'Gasto Fijo': 'fijo', 'Gasto Variable': 'variable', 'Ahorro/Reserva': 'ahorro' }[v.tipo] || 'fijo');
 const FORMS = {
-  venta: { sheet: 'Ventas_Ecommerce', title: 'Venta', f: [['fecha', 'Fecha', 'date'], ['plataforma', 'Plataforma', 'cfg:plataforma'], ['sku', 'Producto', 'sku'], ['unidades', 'Unidades', 'num'], ['precio_bruto', 'Precio de venta bruto', 'num'], ['comision', 'Comisión de plataforma', 'num'], ['envio', 'Envío / logística', 'num'], ['impuestos', 'Impuestos retenidos (ISR/IVA)', 'num'], ['estado_cobro', 'Estado del pago', 'opt:En tránsito,Cobrado']] },
+  venta: { sheet: 'Ventas_Ecommerce', title: 'Venta', f: [['id_orden', 'ID de orden (vacío = automático)', 'text'], ['fecha', 'Fecha de venta', 'date'], ['hora', 'Hora de venta', 'time'], ['fecha_publicacion', 'Fecha de publicación (opcional)', 'date?'], ['fecha_liquidacion', 'Fecha de liquidación (opcional)', 'date?'], ['plataforma', 'Plataforma', 'cfg:plataforma'], ['sku', 'Producto', 'sku'], ['unidades', 'Unidades', 'num'], ['precio_bruto', 'Precio de venta bruto (total de la orden)', 'num'], ['descuento', 'Descuento otorgado', 'num'], ['ads', 'Publicidad atribuida', 'num'], ['empaque', 'Empaque / merma / otros', 'num'], ['comision', 'Comisión de plataforma', 'num'], ['envio', 'Envío / logística', 'num'], ['impuestos', 'Impuestos retenidos (ISR/IVA)', 'num'], ['estado', 'Estado de la orden', 'opt:Completada,En tránsito,Devuelta,Cancelada'], ['estado_cobro', 'Estado del pago', 'opt:En tránsito,Cobrado'], ['motivo_devolucion', 'Motivo de devolución (si aplica)', 'text']] },
   cuenta: { sheet: 'Trading_Cuentas', title: 'Cuenta / evaluación', f: [['fecha', 'Fecha', 'date'], ['cuenta', 'Cuenta', 'cfg:cuenta_trading'], ['fondeadora', 'Fondeadora (solo si es nueva)', 'text'], ['tamano_usd', 'Tamaño de cuenta USD (si es nueva)', 'num'], ['costo_mxn', 'Costo pagado MXN (evaluación o reset)', 'num'], ['meta_pct', 'Meta de ganancia % (si es nueva)', 'num'], ['dd_max_pct', 'Drawdown máximo % (si es nueva)', 'num'], ['dd_diario_pct', 'Pérdida diaria máxima % (si es nueva)', 'num'], ['dd_tipo', 'Tipo de drawdown (Fijo = desde el saldo inicial)', 'opt:,Fijo,Desde el máximo'], ['estado', 'Estado actual', 'opt:Fase 1,Fase 2,Fondeada,Perdida']] },
   compra: { sheet: 'Compras_Inventario', title: 'Compra de mercancía', f: [['fecha', 'Fecha', 'date'], ['sku', 'Producto', 'sku'], ['unidades', 'Unidades compradas', 'num'], ['costo_mxn', 'Costo total pagado MXN (con envío)', 'num'], ['proveedor', 'Proveedor / nota', 'text']] },
   presupuesto: { sheet: 'Configuracion', title: 'Presupuesto', f: [['valor', 'Categoría', 'cfg:cat_all'], ['extra', 'Límite mensual MXN', 'num']] },
-  config: { sheet: 'Configuracion', title: 'Catálogo', f: [['tipo', 'Tipo', 'opt:plataforma,cat_fijo,cat_variable,cat_ahorro,cuenta_trading,cat_ingreso,retencion,saldo_inicial,presupuesto'], ['valor', 'Nombre', 'text'], ['extra', 'Valor extra (comisión %, límite, monto)', 'text']] },
-  producto: { sheet: 'Inventario', title: 'Producto', f: [['sku', 'SKU', 'text'], ['producto', 'Nombre', 'text'], ['costo_unitario', 'Costo unitario', 'num'], ['costo_envio_prorrateado', 'Envío prorrateado', 'num'], ['stock_inicial', 'Stock inicial', 'num'], ['precio_sugerido', 'Precio sugerido', 'num'], ['stock_minimo', 'Alerta de stock bajo', 'num']] },
+  config: { sheet: 'Configuracion', title: 'Catálogo', f: [['tipo', 'Tipo', 'opt:plataforma,cat_fijo,cat_variable,cat_ahorro,cuenta_trading,cat_ingreso,retencion,saldo_inicial,presupuesto,meta_utilidad'], ['valor', 'Nombre', 'text'], ['extra', 'Valor extra (comisión %, límite, monto)', 'text']] },
+  producto: { sheet: 'Inventario', title: 'Producto', f: [['sku', 'SKU', 'text'], ['producto', 'Nombre', 'text'], ['costo_unitario', 'Costo unitario', 'num'], ['costo_envio_prorrateado', 'Envío prorrateado', 'num'], ['categoria', 'Categoría', 'text'], ['fecha_ingreso_lote', 'Fecha de ingreso del lote', 'date?'], ['lead_time_dias', 'Días que tarda el proveedor en resurtir', 'num'], ['stock_inicial', 'Stock inicial', 'num'], ['precio_sugerido', 'Precio sugerido', 'num'], ['stock_minimo', 'Alerta de stock bajo', 'num']] },
   operacion: { sheet: 'Trading_Bitacora', title: 'Operación', f: [['fecha', 'Fecha', 'date'], ['cuenta', 'Cuenta', 'cfg:cuenta_trading'], ['instrumento', 'Instrumento', 'text'], ['direccion', 'Dirección', 'opt:Buy,Sell'], ['riesgo_pct', 'Riesgo %', 'num'], ['resultado_usd', 'Resultado USD (usa + / − para pérdida)', 'snum'], ['resultado_pips', 'Pips / puntos (+ / −)', 'snum'], ['fase', 'Estado de la cuenta', 'opt:Fase 1,Fase 2,Fondeada'], ['notas', 'Notas', 'text']] },
   retiro: { sheet: 'Trading_Retiros', title: 'Retiro', f: [['fecha', 'Fecha de solicitud', 'date'], ['cuenta', 'Cuenta', 'cfg:cuenta_trading'], ['monto_usd', 'Monto bruto USD', 'num'], ['comision_red', 'Comisión de red (USDT TRC20)', 'num'], ['tipo_cambio', 'Tipo de cambio', 'num'], ['estado', 'Estado', 'opt:Solicitado,En tránsito,Recibido']] },
   ingreso: { sheet: 'Otros_Ingresos', title: 'Ingreso', f: [['fecha', 'Fecha', 'date'], ['concepto', 'Concepto', 'text'], ['categoria', 'Categoría', 'cfg:cat_ingreso'], ['monto_bruto', 'Monto bruto', 'num'], ['impuestos', 'Impuestos / retenciones', 'num']] },
@@ -324,7 +313,7 @@ function openForm(name, rec, pre) {
   $$('[data-form]').forEach(b => b.onclick = () => openForm(b.dataset.form));
   $('#cancel').onclick = () => ($('#modal').hidden = true);
   const form = $('#form'), vals = () => Object.fromEntries(new FormData(form));
-  const refill = () => $$('select[data-cfg]', form).forEach(s => { const f = F.f.find(x => x[0] === s.name); s.innerHTML = optionsFor(f, vals()).map(o => `<option>${o}</option>`).join(''); });
+  const refill = () => $$('select[data-cfg]', form).forEach(s => { const f = F.f.find(x => x[0] === s.name); s.innerHTML = optionsFor(f, vals()).map(o => `<option>${esc(o)}</option>`).join(''); });
   $$('select', form).forEach(s => s.onchange = async () => {
     if (s.value.startsWith('＋')) {
       const v = prompt('Nombre del nuevo elemento'); const f = F.f.find(x => x[0] === s.name);
@@ -360,15 +349,17 @@ function openForm(name, rec, pre) {
 function fieldHtml(f) {
   const t = f[2], n = f[0];
   if (t === 'date') return `<input type="date" name="${n}" value="${today()}" required>`;
+  if (t === 'date?') return `<input type="date" name="${n}">`;
+  if (t === 'time') { const d = new Date(); return `<input type="time" name="${n}" value="${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}">`; }
   if (t === 'snum') return `<div class="sgn"><input type="text" inputmode="decimal" name="${n}" autocomplete="off" pattern="-?[0-9]+([.,][0-9]+)?" title="Número, con - si es pérdida" required><button type="button" class="ghost sm" data-sign aria-label="Cambiar entre ganancia y pérdida">+ / −</button></div>`;
   if (t === 'num') return `<input type="number" step="any" name="${n}" inputmode="decimal">`;
   if (t === 'text') return `<input name="${n}">`;
-  if (t === 'sku') return `<select name="${n}">${D.Inventario.map(i => `<option value="${i.sku}">${i.producto} (${i.stock_actual})</option>`).join('')}</select>`;
+  if (t === 'sku') return `<select name="${n}">${D.Inventario.map(i => `<option value="${esc(i.sku)}">${esc(i.producto)} (${i.stock_actual})</option>`).join('')}</select>`;
   const o = optionsFor(f, { tipo: 'Gasto Fijo' });
-  return `<select name="${n}" ${t.startsWith('cfg') ? 'data-cfg' : ''}>${o.map(x => `<option>${x}</option>`).join('')}</select>`;
+  return `<select name="${n}" ${t.startsWith('cfg') ? 'data-cfg' : ''}>${o.map(x => `<option>${esc(x)}</option>`).join('')}</select>`;
 }
 function derive(name, r) {
-  if (name === 'venta') { const i = D.Inventario.find(x => x.sku === r.sku); r.costo_producto = (+i.costo_unitario + +i.costo_envio_prorrateado) * r.unidades; r.utilidad_neta = r.precio_bruto - r.comision - r.envio - r.impuestos - r.costo_producto; }
+  if (name === 'venta') { const i = D.Inventario.find(x => x.sku === r.sku); r.id_orden ||= 'ORD-' + Date.now().toString(36).toUpperCase(); r.estado ||= 'Completada'; r.costo_producto = (+i.costo_unitario + +i.costo_envio_prorrateado) * r.unidades; r.utilidad_neta = vivo(r) ? r.precio_bruto - (r.descuento || 0) - r.comision - r.envio - r.impuestos - (r.ads || 0) - (r.empaque || 0) - r.costo_producto : -((+r.envio || 0) + (+r.empaque || 0) + (+r.ads || 0)); }
   if (name === 'retiro') r.neto_mxn = (r.monto_usd - r.comision_red) * r.tipo_cambio;
   if (name === 'ingreso') r.monto_neto = r.monto_bruto - r.impuestos;
   if (name === 'producto') r.stock_actual = r.stock_inicial;
@@ -390,6 +381,12 @@ async function enter(auto) {
 }
 $('#lform').onsubmit = e => { e.preventDefault(); TOKEN = $('#token').value.trim(); enter(false); };
 $('#logout').onclick = () => { TOKEN = ''; sessionStorage.removeItem('fin_token'); showLogin(); };
+$('#theme').onclick = () => {
+  const l = document.documentElement.dataset.theme !== 'light'; document.documentElement.dataset.theme = l ? 'light' : 'dark';
+  try { localStorage.setItem('bi_theme', l ? 'light' : 'dark'); } catch { }
+  C.mu = l ? '#6b6860' : '#8b8f98'; C.ln = l ? '#ddd8cc' : '#262a31'; Chart.defaults.color = C.mu;
+  document.querySelector('meta[name=theme-color]').content = l ? '#f6f4ef' : '#0d0e11'; if (D) render();
+};
 $('#fab').onclick = () => openForm(TABFORMS[tab][0]);
 $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').hidden = true; };
 $$('#nav button').forEach(b => b.onclick = () => {
