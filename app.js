@@ -22,7 +22,7 @@ function months(n = 6) {
 }
 
 // URL de tu Web App de Apps Script. Para cambiarla, edita esta línea. Si la dejas vacía, la app abre con datos de prueba.
-const API_URL = 'https://script.google.com/macros/s/AKfycbw-XaEti2gRvUg6f8Dd5iIA_AdOs3qM7Ks3oONGXdn31kJ3V-wGpEh89-Tr9u8KdEX9/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbyc-8-9yuV-3flDR4z0-8dsEDluRWgdzrGHeEXXjbX_KJbXKZwyAA6-9jKnlvHBsV7N/exec';
 let TOKEN = '', URL_ = API_URL, DEMO = false, D = null, tab = 'resumen', charts = {};
 const E = { plat: 'Global', from: '', to: '' };
 
