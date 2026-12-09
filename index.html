@@ -15,7 +15,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=10">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("bi_theme")||"dark"}catch(e){}</script>
+<link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
 
@@ -41,7 +42,7 @@
       <button data-tab="finanzas">Finanzas</button>
       <button data-tab="registros">Registros</button>
     </nav>
-    <div class="hb"><button class="ghost sm" id="logout">Salir</button></div>
+    <div class="hb"><button class="ghost sm" id="theme" aria-label="Cambiar entre tema claro y oscuro">◐</button><button class="ghost sm" id="logout">Salir</button></div>
   </header>
 
   <p class="banner" id="banner" hidden>Estás viendo datos de prueba. Conecta tu hoja en Ajustes.</p>
@@ -60,6 +61,11 @@
 <div id="modal" hidden><div class="sheet" id="sheet"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=16"></script>
+<script src="calc.js?v=15"></script>
+<script src="datos.js?v=15"></script>
+<script src="analitica.js?v=15"></script>
+<script src="paneles.js?v=15"></script>
+<script src="narrativa.js?v=15"></script>
 </body>
 </html>
