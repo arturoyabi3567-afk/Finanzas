@@ -70,3 +70,8 @@ td.r,th.r{text-align:right}
 .day summary{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 14px;cursor:pointer;list-style:none}
 .day summary::-webkit-details-marker{display:none}
 .day .scroll{padding:0 12px 10px}
+
+:root[data-theme=light]{--bg:#f6f4ef;--s1:#ffffff;--s2:#efece5;--ln:#ddd8cc;--tx:#1d1b16;--mu:#6b6860;--sand:#9a7a35;--pos:#2f7d68;--neg:#b64b4b}
+:root[data-theme=light] input,:root[data-theme=light] select{color-scheme:light}
+:root[data-theme=light] nav{background:rgba(255,255,255,.94)}
+:root[data-theme=light] .fab{box-shadow:0 8px 24px rgba(0,0,0,.18)}
